@@ -1,0 +1,27 @@
+digraph FoodSwap {
+ graph [bgcolor="#fcfdfb", pad=0.38, nodesep=0.48, ranksep=0.62, fontname="DejaVu Sans Bold",fontcolor="#123d32",fontsize=22,label="FoodSwap    /    Поток данных",labelloc=t, splines=polyline];
+ node [shape=box,style="rounded,filled",color="#c2d9ce",fontname="DejaVu Sans",fontsize=12,fontcolor="#133c34",margin="0.22,0.15",fillcolor="#e6f6e9"];
+ edge [arrowsize=0.76,penwidth=1.3,color="#507468",fontname="DejaVu Sans",fontsize=10,fontcolor="#305c4f"];
+ browser [label="Браузер • React\n127.0.0.1:8080",fillcolor="#135b43",fontcolor=white];
+ web [label="Nginx\nСтатика + прокси /api"];
+ api [label="Spring Boot • API\nСессии, продукты, обмены"];
+ relay [label="Outbox relay\nВнутри процесса API",fillcolor="#fff0d3",color="#eccd89"];
+ db [shape=cylinder,fillcolor="#def0f8",color="#97c3d7",label="PostgreSQL • Primary\nОбмены, outbox, inbox, история"];
+ rep [shape=cylinder,fillcolor="#def0f8",color="#97c3d7",label="PostgreSQL • Replica\nЧтение статистики"];
+  topic [label="Kafka KRaft • 3 узла\nfoodswap.events\n6 партиций • 3 копии",fillcolor="#fff0d3",color="#eccd89"];
+  dlt [label="foodswap.events.DLT\nСобытия с ошибками",fillcolor="#ffe8dc",color="#e8b39b"];
+ worker [label="Spring Boot • Worker\nПроверка, дедупликация, уведомления"];
+ browser -> web [label=" HTTP • JSON"];
+ web -> api [label=" REST"];
+ api -> db [label=" транзакция + outbox"];
+ api -> rep [label=" SQL • отчёт",style=dashed];
+ db -> rep [label=" WAL",style=dashed];
+ db -> relay [label=" SKIP LOCKED"];
+ relay -> topic [label=" key = swapId"];
+ topic -> worker [label=" at least once"];
+ worker -> db [label=" inbox + уведомления\n+ event_history"];
+ worker -> dlt [label=" после повторов",color="#b67250",style=dashed];
+ {rank=same;browser;web}
+ {rank=same;rep;db}
+ {rank=same;topic;worker}
+}

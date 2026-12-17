@@ -1,0 +1,22 @@
+digraph schema {
+ graph [bgcolor="#fbfcfa", fontname="DejaVu Sans Bold", labelloc=t, label="FoodSwap    /    PostgreSQL", fontsize=22, fontcolor="#173f31", rankdir=TB, nodesep=.4,ranksep=.6,pad=.25];
+ node [shape=record,style="filled,rounded",color="#84b99e",fillcolor="#e4f4e9",fontname="DejaVu Sans",fontcolor="#173f31",fontsize=11,margin=".14,.10"];
+ edge [fontname="DejaVu Sans",fontsize=10,arrowsize=.65,color="#649680",fontcolor="#244d41"];
+ members [label="members|PK id\lUQ email\lname, district\lpassword_hash\l"];
+ sessions [label="sessions|PK token_hash\lFK member_id\lexpires_at\l"];
+ listings [label="listings|PK id\lFK owner_id\ltitle, icon, amount\ldesired, district\lexpires_on, status\lcreated_at\l"];
+ swaps [label="swaps|PK id\lFK wanted\lFK offered\lnote, state, version\lowner_done, sender_done\lcreated_at\l"];
+ outbox [label="outbox|PK seq\lUQ event_id\lFK swap_id\lversion, payload\lcreated_at, sent_at\lUQ (swap_id, version)\l",fillcolor="#fff3d2"];
+ notifications [label="notifications|PK id\lFK member_id\lFK swap_id\lkind, version, created_at\lUQ (member_id, swap_id, version)\l",fillcolor="#dcecf6"];
+ inbox [label="inbox|PK event_id\lreceived_at\l",fillcolor="#dcecf6"];
+ history [label="event_history|PK (swap_id, version)\lpayload, recorded_at\lHASH (swap_id) • 4 partitions\l",fillcolor="#dcecf6"];
+ members -> sessions [label="1:N"];
+ members -> listings [label="1:N"];
+ members -> notifications [label="1:N"];
+ listings -> swaps [label="1:N wanted"];
+ listings -> swaps [label="1:N offered"];
+ swaps -> outbox [label="1:N"];
+ swaps -> notifications [label="1:N"];
+ outbox -> inbox [label="Kafka • event_id",style=dashed];
+ outbox -> history [label="Kafka • JSON",style=dashed];
+}

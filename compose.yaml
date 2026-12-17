@@ -1,0 +1,139 @@
+name: foodswap
+x-kafka-env: &kafka-env
+  CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+  KAFKA_PROCESS_ROLES: broker,controller
+  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka1:9093,2@kafka2:9093,3@kafka3:9093
+  KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+  KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+  KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+  KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+  KAFKA_HEAP_OPTS: -Xms192m -Xmx384m
+x-broker: &broker
+  image: apache/kafka:3.9.0
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/localhost/9092'"]
+    interval: 5s
+    timeout: 4s
+    retries: 36
+x-env: &env
+  DB_URL: jdbc:postgresql://primary:5432/foodswap
+  DB_USER: foodswap
+  DB_PASSWORD: foodswap
+  BROKERS: kafka1:9092,kafka2:9092,kafka3:9092
+  TOPIC_REPLICAS: 3
+  JAVA_TOOL_OPTIONS: -Xms96m -Xmx320m -Duser.timezone=Asia/Almaty
+x-app: &app
+  build: ./backend
+  restart: unless-stopped
+  depends_on:
+    primary: {condition: service_healthy}
+    topics: {condition: service_completed_successfully}
+services:
+  primary:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: local-admin-demo
+      POSTGRES_DB: foodswap
+      TZ: Asia/Almaty
+    volumes:
+      - primary-data:/var/lib/postgresql/data
+      - ./infra/00-access.sh:/docker-entrypoint-initdb.d/00-access.sh:ro
+      - ./infra/01-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./infra/02-demo.sql:/docker-entrypoint-initdb.d/02-demo.sql:ro
+      - ./infra/03-grants.sql:/docker-entrypoint-initdb.d/03-grants.sql:ro
+    command: ["postgres","-c","wal_level=replica","-c","wal_keep_size=128MB","-c","timezone=Asia/Almaty"]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -h 127.0.0.1 -U postgres -d foodswap"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+  replica:
+    image: postgres:16-alpine
+    user: postgres
+    environment:
+      PGPASSWORD: repl-local-demo
+      TZ: Asia/Almaty
+    volumes:
+      - ./infra/replica.sh:/replica.sh:ro
+    entrypoint: ["sh","/replica.sh"]
+    depends_on:
+      primary: {condition: service_healthy}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -h 127.0.0.1 -U postgres -d foodswap"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+  kafka1:
+    <<: *broker
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 1
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka1:9092
+    volumes: ["k1:/tmp"]
+  kafka2:
+    <<: *broker
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 2
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka2:9092
+    volumes: ["k2:/tmp"]
+  kafka3:
+    <<: *broker
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 3
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka3:9092
+    volumes: ["k3:/tmp"]
+  topics:
+    image: apache/kafka:3.9.0
+    depends_on:
+      kafka1: {condition: service_healthy}
+      kafka2: {condition: service_healthy}
+      kafka3: {condition: service_healthy}
+    entrypoint: ["/bin/bash","-ec"]
+    command:
+      - |
+        for topic in foodswap.events foodswap.events.DLT; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka1:9092 --create --if-not-exists --topic "$$topic" --partitions 6 --replication-factor 3 --config min.insync.replicas=2
+        done
+    restart: on-failure
+  api:
+    <<: *app
+    environment:
+      <<: *env
+      ROLE: api
+      REPLICA_URL: jdbc:postgresql://replica:5432/foodswap?connectTimeout=2&socketTimeout=3
+  worker:
+    <<: *app
+    environment:
+      <<: *env
+      ROLE: worker
+      SPRING_MAIN_WEB_APPLICATION_TYPE: none
+  web:
+    build: ./web
+    ports: ["127.0.0.1:18080:80"]
+    depends_on: [api]
+    restart: unless-stopped
+  checks:
+    image: python:3.12-alpine
+    profiles: ["checks"]
+    working_dir: /tests
+    environment:
+      FOODSWAP_URL: http://web
+      PYTHONDONTWRITEBYTECODE: 1
+    volumes: ["./tests:/tests:ro"]
+    entrypoint: ["python"]
+    command: ["integration.py"]
+volumes:
+  primary-data:
+  k1:
+  k2:
+  k3:
